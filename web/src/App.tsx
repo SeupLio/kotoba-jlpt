@@ -18,6 +18,7 @@ import {
   saveSettings,
   type DailyRecord,
 } from './db/store';
+import { decodeSyncCode, encodeSyncCode } from './core/syncCode';
 import { useSpeech } from './hooks/useSpeech';
 import {
   syncStatusBar,
@@ -282,6 +283,45 @@ export default function App() {
     URL.revokeObjectURL(url);
     showToast('已导出备份');
   }, [settings, showToast]);
+
+  const onCopySyncCode = useCallback(async () => {
+    try {
+      const next = { ...settings, lastBackupAt: Date.now() };
+      setSettingsState(next);
+      await saveSettings(next);
+      const data = await exportAll();
+      const code = await encodeSyncCode(data);
+      await navigator.clipboard.writeText(code);
+      showToast(`已复制同步口令（${code.length} 字符），粘贴到另一台设备即可恢复`);
+    } catch (e) {
+      showToast(`生成同步口令失败：${(e as Error).message}`);
+    }
+  }, [settings, showToast]);
+
+  const onImportSyncCode = useCallback(
+    async (code: string) => {
+      if (!code.trim()) return;
+      if (!window.confirm('使用同步口令将覆盖当前设备的学习进度与设置，确定继续？')) return;
+      try {
+        const bundle = await decodeSyncCode(code);
+        await importAll(bundle);
+        const [s, p, gp, d] = await Promise.all([
+          loadSettings(),
+          loadProgress(),
+          loadGrammarProgress(),
+          loadDaily(),
+        ]);
+        setSettingsState(s);
+        setProgress(p);
+        setGrammarProgress(gp);
+        setDaily(d);
+        showToast('跨设备同步恢复成功');
+      } catch (e) {
+        showToast(`同步恢复失败：${(e as Error).message}`);
+      }
+    },
+    [showToast],
+  );
 
   const onImport = useCallback(
     async (file: File) => {
@@ -556,6 +596,8 @@ export default function App() {
               setSettings={setSettings}
               onExport={onExport}
               onImport={onImport}
+              onCopySyncCode={onCopySyncCode}
+              onImportSyncCode={onImportSyncCode}
               onReset={onReset}
               onReplayIntro={() => setShowIntro(true)}
             />

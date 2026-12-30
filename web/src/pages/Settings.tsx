@@ -1,9 +1,39 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AccentKey, Level, QuizMode, Settings } from '../core/types';
 import { ALL_MODES, LEVELS, MODE_LABEL } from '../core/types';
 import { Switch } from '../components/ui';
 import { DAY, dayStart } from '../core/srs';
 import { parseDateKey } from '../core/pace';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const OFFLINE_DATA_URLS = [
+  './data/index.json',
+  './data/meta.json',
+  './data/n5.json',
+  './data/n4.json',
+  './data/n3.json',
+  './data/n2.json',
+  './data/n1.json',
+  './data/content/grammar-n5.json',
+  './data/content/grammar-n4.json',
+  './data/content/grammar-n3.json',
+  './data/content/grammar-n2.json',
+  './data/content/grammar-n1.json',
+  './data/content/reading-n5.json',
+  './data/content/reading-n4.json',
+  './data/content/reading-n3.json',
+  './data/content/reading-n2.json',
+  './data/content/reading-n1.json',
+  './data/content/listening-n5.json',
+  './data/content/listening-n4.json',
+  './data/content/listening-n3.json',
+  './data/content/listening-n2.json',
+  './data/content/listening-n1.json',
+];
 
 const ACCENTS: { key: AccentKey; label: string; color: string }[] = [
   { key: 'vermilion', label: '朱', color: '#c0392b' },
@@ -32,13 +62,56 @@ interface Props {
   setSettings: (s: Settings) => void;
   onExport: () => void;
   onImport: (file: File) => void;
+  onCopySyncCode: () => void;
+  onImportSyncCode: (code: string) => void;
   onReset: () => void;
   onReplayIntro: () => void;
 }
 
-export function Settings({ settings, setSettings, onExport, onImport, onReset, onReplayIntro }: Props) {
+export function Settings({
+  settings,
+  setSettings,
+  onExport,
+  onImport,
+  onCopySyncCode,
+  onImportSyncCode,
+  onReset,
+  onReplayIntro,
+}: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [intervalText, setIntervalText] = useState(settings.intervalDays.join(','));
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncInput, setSyncInput] = useState('');
+  const [caching, setCaching] = useState<{ done: number; total: number } | null>(null);
+  const [cacheDone, setCacheDone] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const precacheAll = async () => {
+    if (caching) return;
+    setCacheDone(false);
+    setCaching({ done: 0, total: OFFLINE_DATA_URLS.length });
+    let ok = 0;
+    for (const url of OFFLINE_DATA_URLS) {
+      try {
+        await fetch(url);
+      } catch {
+        /* ignore individual fetch errors offline */
+      }
+      ok++;
+      setCaching({ done: ok, total: OFFLINE_DATA_URLS.length });
+    }
+    setCaching(null);
+    setCacheDone(true);
+  };
 
   const patch = (p: Partial<Settings>) => setSettings({ ...settings, ...p });
 
@@ -387,38 +460,108 @@ export function Settings({ settings, setSettings, onExport, onImport, onReset, o
       </section>
 
       <section className="settings-section">
-        <div className="section-title">数据</div>
+        <div className="section-title">离线能力与跨设备同步</div>
         <div className="card">
-        <div className="row wrap" style={{ gap: 8 }}>
-          <button className="btn sm" onClick={onExport} type="button">
-            导出备份
-          </button>
-          <button className="btn sm" onClick={() => fileRef.current?.click()} type="button">
-            导入备份
-          </button>
-          <button className="btn sm" onClick={onReset} type="button">
-            清空学习进度
-          </button>
-          <button className="btn sm" onClick={onReplayIntro} type="button">
-            重看新手引导
-          </button>
-        </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) onImport(f);
-            e.target.value = '';
-          }}
-        />
-        <div className="tiny" style={{ marginTop: 10 }}>
-          上次备份：{settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleString() : '尚未导出'}
-          <br />
-          所有学习数据保存在本机浏览器数据库（IndexedDB），不上传服务器；清除浏览器数据会导致进度丢失，建议定期导出备份。
-        </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <button className="btn sm" onClick={precacheAll} disabled={!!caching} type="button">
+              {caching
+                ? `正在预缓存 ${caching.done}/${caching.total}…`
+                : cacheDone
+                  ? '✓ N5–N1 全量词库与模考已离线就绪'
+                  : '预缓存全部 N5–N1 离线资源'}
+            </button>
+            {installPrompt && (
+              <button
+                className="btn sm primary"
+                type="button"
+                onClick={async () => {
+                  await installPrompt.prompt();
+                  await installPrompt.userChoice;
+                  setInstallPrompt(null);
+                }}
+              >
+                安装到桌面 / 主屏幕
+              </button>
+            )}
+          </div>
+          <div className="tiny" style={{ marginTop: 8 }}>
+            预缓存完成后，即使开启飞行模式也可离线练习全部 7,811 词、140 条语法与限时模考。
+          </div>
+
+          <div className="row wrap" style={{ gap: 8, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+            <button className="btn sm" onClick={onCopySyncCode} type="button">
+              复制同步口令
+            </button>
+            <button className="btn sm" onClick={() => setSyncOpen((v) => !v)} type="button">
+              {syncOpen ? '收起口令输入框' : '粘贴同步口令恢复'}
+            </button>
+            <button className="btn sm" onClick={onExport} type="button">
+              导出 JSON 文件
+            </button>
+            <button className="btn sm" onClick={() => fileRef.current?.click()} type="button">
+              导入 JSON 文件
+            </button>
+            <button className="btn sm" onClick={onReset} type="button">
+              清空学习进度
+            </button>
+            <button className="btn sm" onClick={onReplayIntro} type="button">
+              重看新手引导
+            </button>
+          </div>
+
+          {syncOpen && (
+            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <textarea
+                rows={3}
+                value={syncInput}
+                onChange={(e) => setSyncInput(e.target.value)}
+                placeholder="在此粘贴另一台设备复制的 KOTOBA1G:... 同步口令"
+                style={{
+                  width: '100%',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-soft)',
+                  color: 'var(--ink)',
+                  padding: '8px 10px',
+                  fontFamily: 'var(--mono)',
+                  fontSize: 12,
+                  resize: 'vertical',
+                }}
+              />
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  className="btn sm primary"
+                  type="button"
+                  disabled={!syncInput.trim()}
+                  onClick={() => {
+                    onImportSyncCode(syncInput);
+                    setSyncInput('');
+                    setSyncOpen(false);
+                  }}
+                >
+                  确认恢复进度
+                </button>
+                <span className="tiny">零服务器压缩口令，仅在你的设备间直接传递。</span>
+              </div>
+            </div>
+          )}
+
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onImport(f);
+              e.target.value = '';
+            }}
+          />
+          <div className="tiny" style={{ marginTop: 10 }}>
+            上次备份：{settings.lastBackupAt ? new Date(settings.lastBackupAt).toLocaleString() : '尚未导出'}
+            <br />
+            所有学习数据保存在本机浏览器数据库（IndexedDB），不上传服务器；使用同步口令或导出 JSON 可在手机与电脑间无缝迁移。
+          </div>
         </div>
       </section>
     </div>

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { Settings, Word, WordProgress } from '../core/types';
 import { accuracyOf, forecastRetention, levelStats, recentDays, retentionBuckets } from '../core/stats';
 import { masteryScore, retentionAt, DAY, dateKey } from '../core/srs';
@@ -200,16 +200,24 @@ function LineChart({ xs, ys }: { xs: number[]; ys: number[] }) {
   const px = (i: number) => pad + (xs[i] / maxX) * (w - pad * 2);
   const py = (v: number) => h - 24 - v * (h - 44);
   const path = ys.map((v, i) => `${i === 0 ? 'M' : 'L'}${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
+  const area = `${path} L${px(ys.length - 1).toFixed(1)},${(h - 24).toFixed(1)} L${px(0).toFixed(1)},${(h - 24).toFixed(1)} Z`;
   return (
     <svg className="chart" viewBox={`0 0 ${w} ${h}`}>
+      <defs>
+        <linearGradient id="kotoba-ret-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
       {[0, 0.25, 0.5, 0.75, 1].map((g) => (
         <line key={g} x1={pad} x2={w - pad} y1={py(g)} y2={py(g)} stroke="var(--border)" strokeDasharray="3 4" />
       ))}
+      <path d={area} fill="url(#kotoba-ret-grad)" />
       <path d={path} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
       {ys.map((v, i) => (
         <g key={i}>
-          <circle cx={px(i)} cy={py(v)} r="3.5" fill="var(--accent)" />
-          <text x={px(i)} y={py(v) - 8} fontSize="10" fill="var(--ink-2)" textAnchor="middle">
+          <circle cx={px(i)} cy={py(v)} r="4" fill="var(--bg)" stroke="var(--accent)" strokeWidth="2" />
+          <text x={px(i)} y={py(v) - 9} fontSize="10" fill="var(--ink-2)" textAnchor="middle">
             {Math.round(v * 100)}%
           </text>
           <text x={px(i)} y={h - 6} fontSize="9" fill="var(--ink-3)" textAnchor="middle">
@@ -245,6 +253,7 @@ function Buckets({ buckets }: { buckets: number[] }) {
 }
 
 function Heatmap({ daily, now, days }: { daily: Map<string, DailyRecord>; now: number; days: number }) {
+  const [active, setActive] = useState<{ d: string; v: number } | null>(null);
   const cells: { d: string; v: number }[] = [];
   for (let i = days - 1; i >= 0; i--) {
     const d = dateKey(now - i * DAY);
@@ -254,9 +263,19 @@ function Heatmap({ daily, now, days }: { daily: Map<string, DailyRecord>; now: n
   const level = (v: number) => (v === 0 ? 0 : v < 10 ? 1 : v < 30 ? 2 : v < 60 ? 3 : 4);
   return (
     <>
+      <div className="row between tiny" style={{ marginBottom: 8 }}>
+        <span className="muted">悬停或点按任意方格查看当日作答量</span>
+        <span className="mono">{active ? `${active.d} · ${active.v} 题` : `近 ${days} 天`}</span>
+      </div>
       <div className="heat">
         {cells.map((c) => (
-          <i key={c.d} data-l={level(c.v)} title={`${c.d}: ${c.v} 题`} />
+          <i
+            key={c.d}
+            data-l={level(c.v)}
+            title={`${c.d}: ${c.v} 题`}
+            onMouseEnter={() => setActive(c)}
+            onClick={() => setActive(c)}
+          />
         ))}
       </div>
       <div className="legend">
